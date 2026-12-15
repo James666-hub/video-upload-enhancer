@@ -1,0 +1,10 @@
+# 依赖与产物
+.venv/
+tools/
+__pycache__/
+*.pyc
+*.mp4
+*.mov
+*.m4v
+*.mkv
+.DS_Store

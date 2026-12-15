@@ -1,0 +1,527 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>视频上传优化工具（保帧率 / 保画质 / AI超分）</title>
+<style>
+  :root {
+    --bg: #f4f6fb;
+    --card: #ffffff;
+    --ink: #1a2233;
+    --muted: #66708a;
+    --accent: #4f6ef7;
+    --accent-2: #22c55e;
+    --danger: #ef4444;
+    --border: #e3e8f2;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: linear-gradient(160deg, #eef2fb 0%, #f7f9ff 100%);
+    color: var(--ink);
+    min-height: 100vh;
+    padding: 40px 16px;
+  }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 26px; margin: 0 0 6px; text-align: center; }
+  .sub { text-align: center; color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px;
+    box-shadow: 0 8px 30px rgba(30, 50, 120, .08);
+    margin-bottom: 16px;
+  }
+  .drop {
+    border: 2px dashed #b9c4e8;
+    border-radius: 14px;
+    padding: 44px 20px;
+    text-align: center;
+    cursor: pointer;
+    transition: .15s;
+    color: var(--muted);
+  }
+  .drop:hover, .drop.drag { border-color: var(--accent); background: #f3f6ff; color: var(--accent); }
+  .drop .big { font-size: 40px; line-height: 1; margin-bottom: 10px; }
+  .drop .t1 { font-size: 16px; font-weight: 600; }
+  .drop .t2 { font-size: 13px; margin-top: 4px; }
+  .hidden { display: none !important; }
+  .row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+  .filemeta { font-size: 14px; }
+  .filemeta .name { font-weight: 600; word-break: break-all; }
+  .filemeta .fps { color: var(--accent); font-weight: 700; }
+  label.sel {
+    display: inline-flex; align-items: center; gap: 7px;
+    border: 1.5px solid var(--border); border-radius: 10px;
+    padding: 9px 14px; cursor: pointer; font-size: 14px; user-select: none;
+  }
+  label.sel input { accent-color: var(--accent); }
+  label.sel.active { border-color: var(--accent); background: #f3f6ff; }
+  .btn {
+    display: block; width: 100%;
+    border: none; border-radius: 12px; padding: 14px;
+    font-size: 16px; font-weight: 700; color: #fff;
+    background: linear-gradient(135deg, #4f6ef7, #6a5af9);
+    cursor: pointer; transition: .15s;
+  }
+  .btn:hover { filter: brightness(1.06); }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  table.cmp { width: 100%; border-collapse: collapse; font-size: 14px; }
+  table.cmp th, table.cmp td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--border); }
+  table.cmp th { color: var(--muted); font-weight: 600; }
+  .tag { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+  .tag.ok { background: #e7f9ee; color: #15803d; }
+  .tag.slow { background: #fff3e0; color: #c2410c; }
+  .note { font-size: 13px; color: var(--muted); line-height: 1.7; }
+  .note b { color: var(--ink); }
+  .warn { color: var(--danger); }
+  details { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 18px; }
+  summary { cursor: pointer; font-weight: 600; }
+  details .note { margin-top: 10px; }
+  code { background: #eef1f8; padding: 1px 6px; border-radius: 6px; font-size: 13px; }
+  .modes { display: flex; gap: 8px; justify-content: center; margin: 0 0 20px; }
+  .mode {
+    border: 1.5px solid var(--border); background: var(--card); color: var(--muted);
+    border-radius: 999px; padding: 8px 18px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .mode.active { border-color: var(--accent); background: var(--accent); color: #fff; }
+  #upscalePanel ol { font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🎬 视频上传优化工具</h1>
+  <p class="sub">保帧率 · 保画质 · AI超分 —— 前两项在浏览器本地秒完成，AI超分用配套原生工具</p>
+
+  <div class="modes">
+    <button class="mode active" data-mode="fps">保帧率</button>
+    <button class="mode" data-mode="quality">保画质</button>
+    <button class="mode" data-mode="upscale">AI 超分</button>
+  </div>
+
+  <div class="card">
+    <div id="drop" class="drop">
+      <div class="big">📁</div>
+      <div class="t1">把视频拖到这里，或点击选择文件</div>
+      <div class="t2">支持 .mp4 / .mov（源需为 60 或 120 帧）</div>
+    </div>
+    <input type="file" id="file" accept="video/*,.mp4,.mov" class="hidden">
+
+    <div id="fileinfo" class="filemeta hidden" style="margin-top:18px;">
+      <div class="name" id="fname"></div>
+      <div style="margin-top:6px;color:var(--muted);">
+        文件大小 <span id="fsize"></span> · 自动检测帧率 <span class="fps" id="fdet"></span>
+      </div>
+    </div>
+
+    <div id="fpsselect" class="hidden" style="margin-top:16px;">
+      <div style="font-size:14px;font-weight:600;margin-bottom:10px;">原视频是多少帧？</div>
+      <div class="row" id="fpsradios">
+        <label class="sel"><input type="radio" name="fps" value="auto" checked> 自动检测</label>
+        <label class="sel"><input type="radio" name="fps" value="60"> 60 帧</label>
+        <label class="sel"><input type="radio" name="fps" value="120"> 120 帧</label>
+      </div>
+    </div>
+
+    <button id="go" class="btn hidden" style="margin-top:18px;">⚡ 生成保帧视频并下载</button>
+  </div>
+
+  <div id="result" class="card hidden">
+    <div style="font-weight:700;font-size:16px;margin-bottom:12px;">✅ 已生成</div>
+    <div id="fpsResult">
+      <table class="cmp">
+        <thead><tr><th></th><th>电脑本地播放（逐帧时间戳）</th><th>平台转码（容器时长）</th></tr></thead>
+        <tbody>
+          <tr><td>补丁前</td><td id="b-stts"></td><td id="b-dur"></td></tr>
+          <tr><td>补丁后</td><td id="a-stts"></td><td id="a-dur"></td></tr>
+        </tbody>
+      </table>
+      <div class="note" style="margin-top:14px;">
+        补丁后「电脑本地播放」变成 <b>30 帧 = 慢放</b>，而「平台转码」仍是 <b>60 帧 = 正常高帧</b>，这就是效果来源。
+      </div>
+    </div>
+    <div id="qualityResult" class="hidden">
+      <div class="note">已生成<b>保画质</b>视频（sample table 放大 10 倍，跳过平台激进压缩）。<br>该文件<b>仅供上传</b>，本地播放可能异常/音画不同步，属正常现象。</div>
+    </div>
+    <button id="again" class="btn" style="margin-top:16px;">⬇️ 重新下载</button>
+  </div>
+
+  <div id="upscalePanel" class="card hidden">
+    <div style="font-weight:700;font-size:16px;margin-bottom:12px;">🤖 AI 超分（需原生工具 enhance.py）</div>
+    <div class="note">
+      AI 超分/清晰化需要 FFmpeg 和 GPU，浏览器做不了，请用配套原生工具（Windows / Mac 都支持）：
+      <ol style="margin:10px 0 0 20px;padding:0;">
+        <li>先运行一次 <code>setup_mac.sh</code>（Mac）或 <code>setup_windows.bat</code>（Windows，RTX 5060 走 GPU）</li>
+        <li>然后：<br><code>python enhance.py upscale 视频.mp4 清晰版.mp4 --scale 4</code></li>
+        <li>也可用它做补丁：<br><code>python enhance.py inflate 视频.mp4 上传版.mp4</code><br><code>python enhance.py fps 视频.mp4 高帧版.mp4</code></li>
+      </ol>
+      <div style="margin-top:10px;">模型：<code>realesrgan-x4plus</code>（真实/照片）、<code>realesrgan-x4plus-anime</code>（动漫）。</div>
+    </div>
+  </div>
+
+  <div class="note" style="text-align:center;margin-bottom:14px;">
+    <span class="warn">⚠️ 补丁后的文件在电脑本地播放会慢放/音画不同步，这是正常的。</span><br>
+    请从<b>电脑端</b>上传到抖音，用<b>手机 App</b>查看才是正常高帧。
+  </div>
+
+  <details>
+    <summary>原理说明（不改画面，只改几字节元数据）</summary>
+    <div class="note">
+      抖音会二次转码并压低帧率。本工具复刻开源方案 <b>ut0ku/120fps-method</b>：
+      把 MP4 容器里 <code>mvhd</code>/<code>mdhd</code> 两个 box 的
+      <b>timescale</b> 和 <b>duration</b> 同时除以 <b>2</b>（60帧）或 <b>4</b>（120帧），
+      而逐帧时间戳 <code>stts</code> 不动。结果：容器时长不变，但逐帧时间被拉长 ——
+      本地播放器按逐帧时间戳读 → 慢放；平台转码器按容器时长读 → 仍是原帧率。
+      视频/音频数据一个字节都不改。平台策略会更新，效果需实际上传验证。
+    </div>
+  </details>
+</div>
+
+<script id="keep60-core">
+(function () {
+  "use strict";
+  var CONTAINERS = new Set([
+    "moov","trak","mdia","minf","stbl","edts","dinf","mvex","moof","traf",
+    "mfra","udta","meta","ilst","wave","gmhd","sinf","schi","iprp","ipco"
+  ]);
+
+  function u32(u8, off) {
+    return ((u8[off] << 24) | (u8[off+1] << 16) | (u8[off+2] << 8) | u8[off+3]) >>> 0;
+  }
+  function u64(u8, off) {
+    return u32(u8, off) * 4294967296 + u32(u8, off + 4);
+  }
+  function w32(u8, off, v) {
+    u8[off]   = (v >>> 24) & 0xff;
+    u8[off+1] = (v >>> 16) & 0xff;
+    u8[off+2] = (v >>> 8)  & 0xff;
+    u8[off+3] = v & 0xff;
+  }
+  function w64(u8, off, v) {
+    w32(u8, off, Math.floor(v / 4294967296));
+    w32(u8, off + 4, v >>> 0);
+  }
+
+  function boxHeader(u8, pos, end) {
+    if (pos + 8 > end) return null;
+    var size = u32(u8, pos);
+    var type = String.fromCharCode(u8[pos+4], u8[pos+5], u8[pos+6], u8[pos+7]);
+    var hdr = 8;
+    if (size === 1) {
+      if (pos + 16 > end) return null;
+      size = u64(u8, pos + 8);
+      hdr = 16;
+    } else if (size === 0) {
+      size = end - pos;
+    }
+    if (size < hdr) return null;
+    if (pos + size > end) size = end - pos;
+    return { pos: pos, type: type, size: size, hdr: hdr };
+  }
+
+  function walk(u8, start, end, wanted, descendAll, out) {
+    out = out || [];
+    var pos = start;
+    while (pos + 8 <= end) {
+      var h = boxHeader(u8, pos, end);
+      if (!h) break;
+      if (wanted.has(h.type)) out.push(h);
+      if (descendAll && CONTAINERS.has(h.type)) {
+        walk(u8, h.pos + h.hdr, h.pos + h.size, wanted, descendAll, out);
+      }
+      pos = h.pos + h.size;
+    }
+    return out;
+  }
+
+  function fullbox(u8, payloadStart) {
+    if (u8[payloadStart] === 0) {
+      return { ts: payloadStart + 12, dur: payloadStart + 16, is64: false };
+    }
+    return { ts: payloadStart + 20, dur: payloadStart + 24, is64: true };
+  }
+
+  function patch(u8, divider) {
+    var found = walk(u8, 0, u8.length, new Set(["mvhd","mdhd"]), true);
+    var n = { mvhd: 0, mdhd: 0 };
+    for (var i = 0; i < found.length; i++) {
+      var h = found[i];
+      var o = fullbox(u8, h.pos + h.hdr);
+      var end = h.pos + h.size;
+      if (o.ts + 4 > end || o.dur + (o.is64 ? 8 : 4) > end) continue;
+      var ts = u32(u8, o.ts);
+      w32(u8, o.ts, Math.max(1, Math.floor(ts / divider)));
+      if (o.is64) {
+        var d = u64(u8, o.dur);
+        w64(u8, o.dur, Math.max(1, Math.floor(d / divider)));
+      } else {
+        var d2 = u32(u8, o.dur);
+        w32(u8, o.dur, Math.max(1, Math.floor(d2 / divider)));
+      }
+      n[h.type]++;
+    }
+    return n;
+  }
+
+  function readStts(u8, stblStart, stblEnd) {
+    var boxes = walk(u8, stblStart, stblEnd, new Set(["stts"]), true);
+    for (var i = 0; i < boxes.length; i++) {
+      var h = boxes[i];
+      var p = h.pos + h.hdr;
+      if (p + 8 > h.pos + h.size) continue;
+      var entryCount = u32(u8, p + 4);
+      var total = 0, firstDelta = null, off = p + 8;
+      for (var j = 0; j < entryCount; j++) {
+        if (off + 8 > h.pos + h.size) break;
+        var cnt = u32(u8, off);
+        var delta = u32(u8, off + 4);
+        if (firstDelta === null) firstDelta = delta;
+        total += cnt;
+        off += 8;
+      }
+      return { total: total, delta: firstDelta };
+    }
+    return null;
+  }
+
+  function detectFps(u8) {
+    var moovs = walk(u8, 0, u8.length, new Set(["moov"]), false);
+    if (!moovs.length) return null;
+    var moov = moovs[0];
+    var traks = walk(u8, moov.pos + moov.hdr, moov.pos + moov.size, new Set(["trak"]), true);
+    for (var t = 0; t < traks.length; t++) {
+      var trak = traks[t];
+      var inner = walk(u8, trak.pos + trak.hdr, trak.pos + trak.size,
+        new Set(["mdia","hdlr","mdhd","stbl"]), true);
+      var hdlrType = null, mdhdTs = null, stblRange = null;
+      for (var i = 0; i < inner.length; i++) {
+        var h = inner[i];
+        if (h.type === "hdlr" && hdlrType === null) {
+          var p = h.pos + h.hdr;
+          if (p + 12 <= h.pos + h.size) {
+            hdlrType = String.fromCharCode(u8[p+8], u8[p+9], u8[p+10], u8[p+11]);
+          }
+        } else if (h.type === "mdhd" && mdhdTs === null) {
+          var p2 = h.pos + h.hdr;
+          var o = fullbox(u8, p2);
+          if (o.ts + 4 <= h.pos + h.size) mdhdTs = u32(u8, o.ts);
+        } else if (h.type === "stbl" && stblRange === null) {
+          stblRange = { pos: h.pos, size: h.size, hdr: h.hdr };
+        }
+      }
+      if (hdlrType === "vide" && mdhdTs && stblRange) {
+        var st = readStts(u8, stblRange.pos + stblRange.hdr, stblRange.pos + stblRange.size);
+        if (st && st.total && st.delta) return mdhdTs / st.delta;
+      }
+    }
+    return null;
+  }
+
+  function analyze(u8) {
+    var moovs = walk(u8, 0, u8.length, new Set(["moov"]), false);
+    if (!moovs.length) return null;
+    var moov = moovs[0];
+    var mvhd = null, video = null;
+    var mvhdBoxes = walk(u8, moov.pos + moov.hdr, moov.pos + moov.size, new Set(["mvhd"]), true);
+    if (mvhdBoxes.length) {
+      var h = mvhdBoxes[0];
+      var o = fullbox(u8, h.pos + h.hdr);
+      var ts = u32(u8, o.ts);
+      var dur = o.is64 ? u64(u8, o.dur) : u32(u8, o.dur);
+      mvhd = { ts: ts, dur: dur, sec: dur / ts };
+    }
+    var traks = walk(u8, moov.pos + moov.hdr, moov.pos + moov.size, new Set(["trak"]), true);
+    for (var t = 0; t < traks.length; t++) {
+      var trak = traks[t];
+      var inner = walk(u8, trak.pos + trak.hdr, trak.pos + trak.size,
+        new Set(["hdlr","mdhd","stbl"]), true);
+      var hdlrType = null, mdhdTs = null, mdhdDur = null, stblRange = null;
+      for (var i = 0; i < inner.length; i++) {
+        var h2 = inner[i];
+        if (h2.type === "hdlr" && hdlrType === null) {
+          var p = h2.pos + h2.hdr;
+          if (p + 12 <= h2.pos + h2.size) {
+            hdlrType = String.fromCharCode(u8[p+8], u8[p+9], u8[p+10], u8[p+11]);
+          }
+        } else if (h2.type === "mdhd") {
+          var p2 = h2.pos + h2.hdr;
+          var o = fullbox(u8, p2);
+          mdhdTs = u32(u8, o.ts);
+          mdhdDur = o.is64 ? u64(u8, o.dur) : u32(u8, o.dur);
+        } else if (h2.type === "stbl" && stblRange === null) {
+          stblRange = { pos: h2.pos, size: h2.size, hdr: h2.hdr };
+        }
+      }
+      if (hdlrType === "vide" && mdhdTs && stblRange) {
+        var st = readStts(u8, stblRange.pos + stblRange.hdr, stblRange.pos + stblRange.size);
+        var fpsStts = (st && st.delta) ? mdhdTs / st.delta : 0;
+        var fpsDur = (st && st.total && mdhdDur) ? st.total / (mdhdDur / mdhdTs) : 0;
+        video = { ts: mdhdTs, dur: mdhdDur, samples: st ? st.total : 0, delta: st ? st.delta : 0, fpsStts: fpsStts, fpsDur: fpsDur };
+      }
+    }
+    return { mvhd: mvhd, video: video };
+  }
+
+  globalThis.Keep60Core = { patch: patch, detectFps: detectFps, analyze: analyze };
+})();
+</script>
+<script src="quality_patch.js"></script>
+
+<script>
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+  var drop = $("drop"), fileInput = $("file");
+  var fileData = null, fileName = "", detectedFps = null, lastOut = null, lastName = "";
+  var mode = "fps";
+
+  function fmtSize(n) {
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + " MB";
+    if (n >= 1024) return (n / 1024).toFixed(0) + " KB";
+    return n + " B";
+  }
+  function fmtFps(f) { return f ? f.toFixed(2) : "—"; }
+
+  function setMode(m) {
+    mode = m;
+    var modes = document.querySelectorAll(".mode");
+    for (var i = 0; i < modes.length; i++) modes[i].classList.toggle("active", modes[i].dataset.mode === m);
+    var isUpscale = (m === "upscale");
+    $("drop").classList.toggle("hidden", isUpscale);
+    $("fileinfo").classList.toggle("hidden", isUpscale || !fileData);
+    $("fpsselect").classList.toggle("hidden", m !== "fps");
+    $("go").classList.toggle("hidden", isUpscale || !fileData);
+    $("upscalePanel").classList.toggle("hidden", !isUpscale);
+    $("result").classList.add("hidden");
+    if (m === "fps") $("go").textContent = "⚡ 生成保帧视频并下载";
+    else if (m === "quality") $("go").textContent = "⚡ 生成保画质视频并下载";
+  }
+
+  var modeButtons = document.querySelectorAll(".mode");
+  for (var i = 0; i < modeButtons.length; i++) {
+    modeButtons[i].addEventListener("click", function () { setMode(this.dataset.mode); });
+  }
+
+  drop.addEventListener("click", function () { fileInput.click(); });
+  drop.addEventListener("dragover", function (e) { e.preventDefault(); drop.classList.add("drag"); });
+  drop.addEventListener("dragleave", function () { drop.classList.remove("drag"); });
+  drop.addEventListener("drop", function (e) {
+    e.preventDefault(); drop.classList.remove("drag");
+    var f = e.dataTransfer.files && e.dataTransfer.files[0];
+    if (f) handleFile(f);
+  });
+  fileInput.addEventListener("change", function (e) {
+    if (e.target.files && e.target.files[0]) handleFile(e.target.files[0]);
+  });
+
+  function handleFile(f) {
+    fileName = f.name;
+    f.arrayBuffer().then(function (buf) {
+      fileData = new Uint8Array(buf);
+      detectedFps = Keep60Core.detectFps(fileData);
+      $("fname").textContent = fileName;
+      $("fsize").textContent = fmtSize(f.size);
+      $("fdet").textContent = detectedFps ? fmtFps(detectedFps) + " fps" : "无法识别";
+      $("fileinfo").classList.remove("hidden");
+      $("result").classList.add("hidden");
+      if (mode !== "upscale") {
+        $("go").classList.remove("hidden");
+        $("fpsselect").classList.toggle("hidden", mode !== "fps");
+      }
+      var radios = document.querySelectorAll('input[name="fps"]');
+      for (var i = 0; i < radios.length; i++) radios[i].parentElement.classList.remove("active");
+      document.querySelector('input[name="fps"][value="auto"]').parentElement.classList.add("active");
+    });
+  }
+
+  var radios = document.querySelectorAll('input[name="fps"]');
+  for (var r = 0; r < radios.length; r++) {
+    radios[r].addEventListener("change", function () {
+      var all = document.querySelectorAll('input[name="fps"]');
+      for (var i = 0; i < all.length; i++) all[i].parentElement.classList.remove("active");
+      this.parentElement.classList.add("active");
+    });
+  }
+
+  function chosenFps() {
+    var sel = document.querySelector('input[name="fps"]:checked').value;
+    if (sel === "auto") return detectedFps;
+    return parseInt(sel, 10);
+  }
+
+  function doProcess() {
+    if (!fileData) return;
+    if (mode === "fps") doFps();
+    else if (mode === "quality") doQuality();
+  }
+
+  function doFps() {
+    var fps = chosenFps();
+    if (!fps) { alert("无法自动识别帧率，请手动选择 60 或 120 帧。"); return; }
+    var r = Math.round(fps);
+    if (r !== 60 && r !== 120) {
+      alert("检测到 " + fmtFps(fps) + " fps，保帧率只支持 60 / 120 帧（不做 AI 补帧）。");
+      return;
+    }
+    var divider = r === 120 ? 4 : 2;
+    var before = Keep60Core.analyze(fileData);
+    if (!before || !before.video) { alert("无法解析该文件，请确认是 MP4/MOV 视频。"); return; }
+    var out = new Uint8Array(fileData); // 拷贝后修改，保留原数据
+    Keep60Core.patch(out, divider);
+    var after = Keep60Core.analyze(out);
+    if (!after || !after.video) { alert("解析失败，请重试。"); return; }
+
+    lastOut = out;
+    lastName = fileName.replace(/\.(mp4|mov|m4v)$/i, "") + "_" + r + "fps_patched.mp4";
+
+    $("fpsResult").classList.remove("hidden");
+    $("qualityResult").classList.add("hidden");
+    $("b-stts").innerHTML = fmtFps(before.video.fpsStts) + " fps";
+    $("b-dur").innerHTML = fmtFps(before.video.fpsDur) + " fps";
+    $("a-stts").innerHTML = fmtFps(after.video.fpsStts) + " fps" + ' <span class="tag slow">慢放</span>';
+    $("a-dur").innerHTML = fmtFps(after.video.fpsDur) + " fps" + ' <span class="tag ok">正常高帧</span>';
+    $("result").classList.remove("hidden");
+
+    download();
+  }
+
+  function doQuality() {
+    var info, out;
+    try {
+      info = Keep60Quality.qualityPatch(fileData, 10);
+      out = info.bytes;
+    } catch (err) {
+      alert("保画质补丁失败：" + err.message);
+      return;
+    }
+    if (!info.valid) { alert("无法解析该文件，请确认是 MP4/MOV 视频。"); return; }
+    lastOut = out;
+    lastName = fileName.replace(/\.(mp4|mov|m4v)$/i, "") + "_quality_patched.mp4";
+    $("fpsResult").classList.add("hidden");
+    $("qualityResult").classList.remove("hidden");
+    $("result").classList.remove("hidden");
+    download();
+  }
+
+  function download() {
+    if (!lastOut) return;
+    var blob = new Blob([lastOut], { type: "video/mp4" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = lastName;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  $("go").addEventListener("click", doProcess);
+  $("again").addEventListener("click", download);
+  setMode("fps");
+})();
+</script>
+</body>
+</html>
